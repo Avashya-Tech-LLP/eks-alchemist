@@ -3,6 +3,9 @@ variable "name" {
   description = "Name prefix applied to every resource created by this module, e.g. \"<name>-gpu-operator\"."
 }
 
+# Kept for the module contract in CONVENTIONS.md. This module creates only Helm and
+# Kubernetes resources, which cannot carry AWS tags, so the value is not consumed.
+# tflint-ignore: terraform_unused_declarations
 variable "tags" {
   type        = map(string)
   description = "Tags merged into every taggable resource created by this module. Helm and Kubernetes resources have no AWS tags and do not receive these."

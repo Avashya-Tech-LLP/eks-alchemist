@@ -1,4 +1,7 @@
 locals {
+  # Kept for the module contract in CONVENTIONS.md. This module creates only Helm and
+  # Kubernetes resources, which cannot carry AWS tags, so the value is not consumed.
+  # tflint-ignore: terraform_unused_declarations
   module_tags = merge(var.tags, { "eks-alchemist:module" = "observability" })
   namespace   = "monitoring"
 
