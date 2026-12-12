@@ -1,0 +1,46 @@
+# KEDA ScaledObject that adds a GPU utilization driven autoscaling signal on
+# top of Knative's own request concurrency based autoscaler. Apply after the
+# InferenceService is Ready:
+#
+#   kubectl apply -f examples/keda-scaledobject-gpu-util.yaml
+#
+# scaleTargetRef.name must match the Deployment KServe creates for the
+# InferenceService. For the "Serverless" (Knative backed) deployment mode
+# this blueprint installs, that Deployment is named "<inferenceservice
+# name>-predictor", so for the qwen2-5-0-5b InferenceService in
+# inferenceservice-vllm.yaml it is "qwen2-5-0-5b-predictor". Confirm the
+# exact name yourself after applying the InferenceService:
+#
+#   kubectl get deploy -n default | grep qwen2-5-0-5b
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: qwen2-5-0-5b-gpu-util
+  namespace: default
+spec:
+  scaleTargetRef:
+    name: qwen2-5-0-5b-predictor
+  minReplicaCount: 0
+  maxReplicaCount: 3
+  # How long all triggers must report "no scale needed" before KEDA scales
+  # the Deployment back down. Set generously enough that a short lull in
+  # traffic does not thrash the GPU node Karpenter just provisioned.
+  cooldownPeriod: 300
+  pollingInterval: 15
+  triggers:
+    - type: prometheus
+      metadata:
+        # Prometheus Service the observability module's kube-prometheus-stack
+        # release creates. Replace <name> with this blueprint's var.name
+        # value (the Helm release name is also available as the
+        # kube_prometheus_stack_release_name Terraform output).
+        serverAddress: http://<name>-kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+        metricName: dcgm_gpu_utilization
+        # DCGM_FI_DEV_GPU_UTIL is the DCGM Exporter series (percent, 0-100)
+        # this blueprint's dcgm-exporter installation (via the observability
+        # module) publishes per physical GPU. Averaging across all GPUs
+        # backing this predictor keeps the query simple for this example;
+        # scope it with a label matcher (e.g. by node or UUID) if you run
+        # more than one InferenceService on the same GPU NodePool.
+        query: avg(DCGM_FI_DEV_GPU_UTIL)
+        threshold: "50"

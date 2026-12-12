@@ -1,0 +1,89 @@
+# AWS reference EFA/NCCL smoke test: an MPIJob that runs the nccl-tests
+# all_reduce_perf benchmark across every EFA training node. Apply this after
+# `terraform apply` finishes and the EFA training node group is Ready, before
+# trusting the real TrainJob example in trainjob-ddp.yaml.
+#
+# Confirm the container image reference below before using; it must contain
+# nccl-tests built against the same CUDA/EFA/aws-ofi-nccl versions as the
+# cluster's driver stack. public.ecr.aws/hpc-cloud/nccl-tests is AWS's own
+# reference image for this exact test pattern, but pin a digest you have
+# validated for production use rather than :latest.
+#
+# nvidia.com/gpu, vpc.amazonaws.com/efa, and hugepages-2Mi below must all
+# scale with the instance type: the defaults here match the blueprint's
+# default instance_type = g5.8xlarge (1 GPU, 1 EFA interface). If you switch
+# to p4d.24xlarge, change nvidia.com/gpu to 8 and vpc.amazonaws.com/efa to 4;
+# for p5.48xlarge, change nvidia.com/gpu to 8 and vpc.amazonaws.com/efa to 32.
+apiVersion: kubeflow.org/v2beta1
+kind: MPIJob
+metadata:
+  name: nccl-efa-test
+  namespace: default
+spec:
+  slotsPerWorker: 1
+  runPolicy:
+    cleanPodPolicy: Running
+    backoffLimit: 3
+  mpiReplicaSpecs:
+    Launcher:
+      replicas: 1
+      template:
+        spec:
+          nodeSelector:
+            eks-alchemist.io/node-pool: efa-training
+          containers:
+            - name: nccl-test-launcher
+              image: public.ecr.aws/hpc-cloud/nccl-tests:latest # confirm this image reference before using
+              command:
+                - mpirun
+                - --allow-run-as-root
+                - -np
+                - "2"
+                - --map-by
+                - ppr:1:node
+                - -x
+                - NCCL_DEBUG=INFO
+                - -x
+                - FI_PROVIDER=efa
+                - -x
+                - FI_EFA_USE_DEVICE_RDMA=1
+                - -x
+                - NCCL_ALGO=Ring
+                - --mca
+                - pml
+                - ^cm
+                - all_reduce_perf
+                - -b
+                - 8
+                - -e
+                - 2G
+                - -f
+                - 2
+                - -g
+                - 1
+    Worker:
+      replicas: 2
+      template:
+        spec:
+          nodeSelector:
+            eks-alchemist.io/node-pool: efa-training
+          containers:
+            - name: nccl-test-worker
+              image: public.ecr.aws/hpc-cloud/nccl-tests:latest # confirm this image reference before using
+              resources:
+                limits:
+                  nvidia.com/gpu: 1
+                  vpc.amazonaws.com/efa: 1
+                  hugepages-2Mi: 5120Mi
+                requests:
+                  nvidia.com/gpu: 1
+                  vpc.amazonaws.com/efa: 1
+                  hugepages-2Mi: 5120Mi
+              volumeMounts:
+                - name: dshm
+                  mountPath: /dev/shm
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 8Gi

@@ -1,0 +1,56 @@
+# KServe InferenceService using the huggingface runtime, which wraps vLLM
+# internally for LLM serving. Apply after `terraform apply` finishes:
+#
+#   kubectl apply -f examples/inferenceservice-vllm.yaml
+#
+# See the blueprint README for the full walkthrough (waiting for Ready,
+# sending a curl request, load testing with the KEDA ScaledObject below).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: qwen2-5-0-5b
+  namespace: default
+  annotations:
+    # min-scale: "0" is what makes this InferenceService scale to zero
+    # (no predictor pod, no GPU held) after cooldown when there is no
+    # traffic. max-scale caps how many concurrent predictor replicas
+    # Knative's own autoscaler (KPA) will create under load.
+    autoscaling.knative.dev/min-scale: "0"
+    autoscaling.knative.dev/max-scale: "3"
+    # Target average number of concurrent in flight requests per replica
+    # before Knative scales out. This is Knative's own concurrency based
+    # signal; the KEDA ScaledObject in keda-scaledobject-gpu-util.yaml adds
+    # a second, GPU utilization driven signal on top of it.
+    autoscaling.knative.dev/target: "5"
+spec:
+  predictor:
+    # Tolerate the GPU taint this blueprint's Karpenter NodePool applies to
+    # every GPU node it provisions (nvidia.com/gpu=true:NoSchedule), so this
+    # pod is one of the few things allowed to schedule there.
+    tolerations:
+      - key: nvidia.com/gpu
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    huggingface:
+      # A small, open model so this example is runnable without a large GPU
+      # quota request. Swap for any other Hugging Face Hub model id, or
+      # point storageUri at a private S3 bucket instead, for example:
+      #
+      #   storageUri: "s3://my-model-bucket/qwen2.5-0.5b-instruct/"
+      #
+      # A private s3:// path needs either AWS credentials mounted via a
+      # Secret referenced by the predictor's ServiceAccount, or (for very
+      # large models where mounting beats a repeated cold pull) the
+      # Mountpoint for Amazon S3 CSI driver from modules/storage/s3-mountpoint,
+      # enabled in this blueprint via enable_s3_model_cache = true.
+      storageUri: "hf://Qwen/Qwen2.5-0.5B-Instruct"
+      resources:
+        requests:
+          cpu: "2"
+          memory: 8Gi
+          nvidia.com/gpu: "1"
+        limits:
+          cpu: "4"
+          memory: 16Gi
+          nvidia.com/gpu: "1"

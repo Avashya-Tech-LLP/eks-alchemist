@@ -1,0 +1,75 @@
+name: terraform-ci
+
+# Static validation only. No AWS credentials are configured anywhere in this
+# workflow, and no terraform plan or apply step runs, so no live AWS resource
+# is ever touched by CI.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover module and blueprint directories
+    runs-on: ubuntu-latest
+    outputs:
+      dirs: ${{ steps.find.outputs.dirs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Find every module/blueprint directory
+        id: find
+        run: |
+          # Every module and blueprint directory has its own versions.tf
+          # (see CONVENTIONS.md), so use that as the discovery marker.
+          dirs=$(find modules blueprints -maxdepth 3 -name versions.tf -exec dirname {} \; | sort -u | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "dirs=${dirs}" >> "$GITHUB_OUTPUT"
+          echo "Discovered directories: ${dirs}"
+
+  validate:
+    name: Validate ${{ matrix.dir }}
+    needs: discover
+    if: ${{ needs.discover.outputs.dirs != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: ${{ fromJson(needs.discover.outputs.dirs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: latest
+          terraform_wrapper: false
+
+      - name: Set up tflint
+        uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: latest
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: terraform fmt -check
+        working-directory: ${{ matrix.dir }}
+        run: terraform fmt -check -recursive
+
+      - name: terraform init (no backend, no credentials)
+        working-directory: ${{ matrix.dir }}
+        run: terraform init -backend=false
+
+      - name: terraform validate
+        working-directory: ${{ matrix.dir }}
+        run: terraform validate
+
+      - name: tflint
+        working-directory: ${{ matrix.dir }}
+        run: |
+          tflint --init
+          tflint

@@ -1,0 +1,27 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Terraform variable files may contain secrets; commit only example files
+*.tfvars
+!*.tfvars.example
+*.tfvars.json
+!*.tfvars.example.json
+
+# Terraform CLI plan output
+*.tfplan
+
+# Note: .terraform.lock.hcl is intentionally NOT ignored. It is committed
+# per Terraform best practice to pin provider versions across contributors.
+
+# macOS
+.DS_Store

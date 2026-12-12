@@ -1,0 +1,86 @@
+# Kubeflow Trainer v2 TrainJob (trainer.kubeflow.org/v1alpha1) running
+# torchrun launched DDP training across numNodes nodes, using the
+# `torch-distributed` ClusterTrainingRuntime that this blueprint installs.
+#
+# This is a template: the image and command below reference a placeholder
+# training script (/workspace/train.py) that you supply yourself, built on
+# top of a real PyTorch base image. Confirm the base image tag before using
+# it; swap it for your own image with your training code baked in, or mount
+# your script another way (init container, S3 sync, etc).
+#
+# The Trainer controller injects the torchrun rendezvous settings (PET_NNODES,
+# PET_NPROC_PER_NODE, PET_NODE_RANK, PET_MASTER_ADDR and PET_MASTER_PORT) into
+# every node, so the command only needs `torchrun <script>`.
+#
+# nvidia.com/gpu, vpc.amazonaws.com/efa, and hugepages-2Mi must scale with
+# instance_type exactly as in examples/nccl-test-mpijob.yaml. Defaults below
+# match the blueprint's default instance_type = g5.8xlarge (1 GPU, 1 EFA
+# interface per node). numProcPerNode must equal nvidia.com/gpu.
+#
+# Apply examples/fsx-storageclass-and-pvc.yaml first so the fsx-pvc claim
+# referenced below exists.
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: TrainJob
+metadata:
+  name: pytorch-ddp-efa-training
+  namespace: default
+spec:
+  runtimeRef:
+    apiGroup: trainer.kubeflow.org
+    kind: ClusterTrainingRuntime
+    name: torch-distributed
+  trainer:
+    image: pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime # confirm this image reference before using; replace with your own training image
+    numNodes: 2
+    numProcPerNode: 1
+    command:
+      - torchrun
+      - /workspace/train.py # placeholder: mount or bake in your own training script
+      - --checkpoint-dir=/checkpoints
+      - --data-dir=/data
+    env:
+      - name: NCCL_DEBUG
+        value: INFO
+      - name: FI_PROVIDER
+        value: efa
+      - name: FI_EFA_USE_DEVICE_RDMA
+        value: "1"
+      - name: NCCL_ALGO
+        value: Ring
+    resourcesPerNode:
+      limits:
+        nvidia.com/gpu: 1
+        vpc.amazonaws.com/efa: 1
+        hugepages-2Mi: 5120Mi
+      requests:
+        nvidia.com/gpu: 1
+        vpc.amazonaws.com/efa: 1
+        hugepages-2Mi: 5120Mi
+  runtimePatches:
+    - manager: eks-alchemist
+      trainingRuntimeSpec:
+        template:
+          spec:
+            replicatedJobs:
+              - name: node
+                template:
+                  spec:
+                    template:
+                      spec:
+                        nodeSelector:
+                          eks-alchemist.io/node-pool: efa-training
+                        containers:
+                          - name: node
+                            volumeMounts:
+                              - name: dshm
+                                mountPath: /dev/shm
+                              - name: checkpoints
+                                mountPath: /checkpoints
+                        volumes:
+                          - name: dshm
+                            emptyDir:
+                              medium: Memory
+                              sizeLimit: 8Gi
+                          - name: checkpoints
+                            persistentVolumeClaim:
+                              claimName: fsx-pvc

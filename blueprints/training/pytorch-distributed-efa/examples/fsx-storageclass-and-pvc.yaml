@@ -1,0 +1,62 @@
+# FSx for Lustre CSI static provisioning: the file system itself is created
+# once by this blueprint's Terraform (module.fsx_lustre), not by the CSI
+# driver, so binding to it from Kubernetes uses a static PersistentVolume
+# with storageClassName: "" on both the PV and PVC (this tells the CSI
+# provisioner to skip dynamic provisioning and bind to the named PV as-is).
+#
+# The StorageClass below is included for reference/documentation only (it
+# is what you would use if you wanted the aws-fsx-csi-driver to dynamically
+# provision an *additional* file system later); it is not referenced by the
+# PV/PVC in this example.
+#
+# Before applying, replace FSX_FILE_SYSTEM_ID and FSX_DNS_NAME and
+# FSX_MOUNT_NAME with the real values from:
+#   terraform output -raw fsx_file_system_id
+#   terraform output -raw fsx_file_system_dns_name
+#   terraform output -raw fsx_mount_name
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fsx-sc
+provisioner: fsx.csi.aws.com
+parameters:
+  subnetId: "" # only used for dynamic provisioning; leave blank for this blueprint's static PV/PVC below
+  deploymentType: PERSISTENT_2
+  perUnitStorageThroughput: "125"
+mountOptions:
+  - flock
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: fsx-pv
+spec:
+  capacity:
+    storage: 1200Gi # must match (or be <=) the storage_capacity Terraform variable, in Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - flock
+  csi:
+    driver: fsx.csi.aws.com
+    volumeHandle: FSX_FILE_SYSTEM_ID # replace with `terraform output -raw fsx_file_system_id`
+    volumeAttributes:
+      dnsname: FSX_DNS_NAME # replace with `terraform output -raw fsx_file_system_dns_name`
+      mountname: FSX_MOUNT_NAME # replace with `terraform output -raw fsx_mount_name`
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fsx-pvc
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: fsx-pv
+  resources:
+    requests:
+      storage: 1200Gi
